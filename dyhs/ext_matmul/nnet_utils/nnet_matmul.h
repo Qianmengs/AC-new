@@ -1,0 +1,41 @@
+#ifndef NNET_MATMUL_H_
+#define NNET_MATMUL_H_
+
+#include "nnet_common.h"
+
+namespace nnet {
+
+struct matmul_config {
+    static const unsigned M = 1;
+    static const unsigned N = 1;
+    static const unsigned K = 1;
+    static const unsigned reuse_factor = 1;
+    typedef float accum_t;
+};
+
+template <class input1_T, class input2_T, class result_T, typename CONFIG_T>
+void matmul(
+    input1_T input1[CONFIG_T::M][CONFIG_T::K],
+    input2_T input2[CONFIG_T::K][CONFIG_T::N],
+    result_T output[CONFIG_T::M][CONFIG_T::N]
+) {
+    RowLoop:
+    for (unsigned i = 0; i < CONFIG_T::M; i++) {
+        ColLoop:
+        for (unsigned j = 0; j < CONFIG_T::N; j++) {
+            #pragma HLS PIPELINE II=1
+            typename CONFIG_T::accum_t acc = 0;
+
+            ProductLoop:
+            for (unsigned k = 0; k < CONFIG_T::K; k++) {
+                acc += input1[i][k] * input2[k][j];
+            }
+
+            output[i][j] = static_cast<result_T>(acc);
+        }
+    }
+}
+
+} // namespace nnet
+
+#endif

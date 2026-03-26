@@ -1,0 +1,34 @@
+import tensorflow as tf
+import numpy as np
+# 若使用 QKeras:
+# 方式A（常见于较新的结构）
+
+from qkeras.qdense import QDense
+from qkeras import QActivation
+from qkeras.quantizers import quantized_bits, quantized_relu
+# 1) 构造一层“假量化”网络（QDense+quantized_relu）
+inp = tf.keras.Input(shape=(8,))
+x = QDense(4, kernel_quantizer=quantized_bits(4,0), bias_quantizer=quantized_bits(4,0))(inp)
+out = quantized_relu(4,0)(x)
+model = tf.keras.Model(inp, out)
+
+# 2) 前向 dtype/可微检查
+x0 = tf.random.normal([2, 8])
+with tf.GradientTape() as tape:
+    tape.watch(x0)
+    y = model(x0, training=True)  # 训练期“假量化”
+grads = tape.gradient(y, x0)
+
+print("Forward dtype:", y.dtype)            # 期待 float32
+print("Any NaN in grads?", tf.math.reduce_any(tf.math.is_nan(grads)).numpy())
+print("Grad mean:", tf.reduce_mean(tf.abs(grads)).numpy())
+
+# 3) 与“真整型仿真”的一致性（简单对比）
+def int_emulate(t, scale_bits=4):
+    # 线性量化到整型，再反量化（仅示意）
+    q = tf.round(t * (2**(scale_bits-1)-1))
+    q = tf.clip_by_value(q, -(2**(scale_bits-1)), 2**(scale_bits-1)-1)
+    return q / (2**(scale_bits-1)-1)
+
+y_int = int_emulate(model.layers[-1].output if False else y)  # 此处仅演示，真实应对每层分别对比
+print("Approx L1 diff(fake vs int):", tf.reduce_mean(tf.abs(y - y_int)).numpy())
