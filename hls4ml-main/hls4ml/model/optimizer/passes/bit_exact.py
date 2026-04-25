@@ -37,6 +37,7 @@ from hls4ml.model.layers import (
     Softmax,
     Transpose,
 )
+from hls4ml.model.attention_layers import HGQMultiHeadAttention
 from hls4ml.model.optimizer import ModelOptimizerPass, OptimizerPass
 from hls4ml.model.optimizer.passes.hgq_proxy_model import FixedPointQuantizer, UnaryLUT
 from hls4ml.model.types import FixedPrecisionType, IntegerPrecisionType, NamedType, RoundingMode, SaturationMode, WeightVariable
@@ -58,6 +59,16 @@ def to_hls4ml_fixed(k, i, f, name, *args):
     else:
         ptype = FixedPrecisionType(1, 0, False, 'TRN', 'WRAP')
     return NamedType(name, ptype)
+
+
+def precision_to_kif(precision: FixedPrecisionType | IntegerPrecisionType, shape: tuple[int, ...]) -> KIF_t:
+    signed = int(precision.signed)
+    integer = int(precision.width - precision.fractional - signed)
+    fractional = int(precision.fractional)
+    k = np.full(shape, signed, dtype=np.int16)
+    i = np.full(shape, integer, dtype=np.int16)
+    f = np.full(shape, fractional, dtype=np.int16)
+    return k, i, f
 
 
 def get_input_layers(layer: Layer) -> list[Layer]:
@@ -277,6 +288,46 @@ def get_input_kifs(layer: Layer):
     return [_produce_kif(l) for l in get_input_layers(layer)]
 
 
+def _mha_qintervals(layer: HGQMultiHeadAttention):
+    query_kif, key_kif, value_kif = get_input_kifs(layer)
+    query_in = QIntervalArray.from_kif(*query_kif)
+    key_in = QIntervalArray.from_kif(*key_kif)
+    value_in = QIntervalArray.from_kif(*value_kif)
+
+    query_proj = query_in @ layer.attributes['query_weight'].data
+    if layer.attributes['query_bias'] is not None:
+        query_proj = query_proj + layer.attributes['query_bias'].data
+    query_proj = query_proj.reshape((layer.attributes['query_length'], layer.attributes['num_heads'], layer.attributes['key_dim']))
+
+    key_proj = key_in @ layer.attributes['key_weight'].data
+    if layer.attributes['key_bias'] is not None:
+        key_proj = key_proj + layer.attributes['key_bias'].data
+    key_proj = key_proj.reshape((layer.attributes['key_length'], layer.attributes['num_heads'], layer.attributes['key_dim']))
+
+    value_proj = value_in @ layer.attributes['value_weight'].data
+    if layer.attributes['value_bias'] is not None:
+        value_proj = value_proj + layer.attributes['value_bias'].data
+    value_proj = value_proj.reshape((layer.attributes['key_length'], layer.attributes['num_heads'], layer.attributes['value_dim']))
+
+    scores = einsum('ecd,bcd->cbe', key_proj, query_proj * layer.attributes['inverse_sqrt_key_dim'])
+    attention = QIntervalArray.from_kif(*precision_to_kif(layer.attributes['attention_t'].precision, scores.shape))
+    context = einsum('cbe,ecd->bcd', attention, value_proj)
+    context_flat = context.reshape((layer.attributes['query_length'], layer.attributes['value_proj_size']))
+
+    output = context_flat @ layer.attributes['output_weight'].data
+    if layer.attributes['output_bias'] is not None:
+        output = output + layer.attributes['output_bias'].data
+
+    return {
+        'query': query_proj,
+        'key': key_proj,
+        'value': value_proj,
+        'score': scores,
+        'context': context_flat,
+        'output': output,
+    }
+
+
 @_produce_kif.register
 def _(layer: FixedPointQuantizer):
     assert layer.mask_kbi is not None
@@ -337,6 +388,13 @@ def _(layer: FixedPointQuantizer):
     _k, _B, _I = _k[None], _B[None], _I[None]
     layer.mask_kbi = (_k, _B, _I)
     return k, i, f
+
+
+@_produce_kif.register
+def _(layer: HGQMultiHeadAttention):
+    qints = _mha_qintervals(layer)
+    k, i, f = qints['output'].to_kif()
+    return k.astype(np.int16), i, f
 
 
 @_produce_kif.register
@@ -832,6 +890,22 @@ def default_register_precision(layer: Layer):
 @singledispatch
 def register_precision(node: Layer):
     default_register_precision(node)
+
+
+@register_precision.register
+def _(node: HGQMultiHeadAttention):
+    qints = _mha_qintervals(node)
+    default_register_precision(node)
+
+    for attr_name in ('query', 'key', 'value', 'score', 'context'):
+        k, i, f = kif_arrs_to_ints(qints[attr_name].to_kif())
+        node.attributes[f'{attr_name}_t'] = to_hls4ml_fixed(k, i, f, f'{node.name}_{attr_name}_t')
+
+    accum_kifs = [kif_arrs_to_ints(qint.to_kif()) for qint in qints.values()]
+    accum_k = max(k for k, _, _ in accum_kifs)
+    accum_i = max(i for _, i, _ in accum_kifs)
+    accum_f = max(f for _, _, f in accum_kifs)
+    node.attributes['accum_t'] = to_hls4ml_fixed(accum_k, accum_i, accum_f, f'{node.name}_accum_t')
 
 
 @register_precision.register

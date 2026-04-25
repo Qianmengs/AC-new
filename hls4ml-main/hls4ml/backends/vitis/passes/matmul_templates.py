@@ -10,6 +10,7 @@ MATMUL_CONFIG_TEMPLATE = """struct config{index} : nnet::matmul_config {{
     static const unsigned reuse_factor = {reuse};
     static const bool transpose_a = {transpose_a};
     static const bool transpose_b = {transpose_b};
+    typedef {accum_t.name} accum_t;
 }};\n"""
 
 MATMUL_FUNCTION_TEMPLATE = (
@@ -31,7 +32,7 @@ class MatMulConfigTemplate(LayerConfigTemplate):
 
         reuse = node.get_attr('reuse_factor', None)
         if reuse is None:
-            reuse = node.model.config.get_reuse_factor()
+            reuse = node.model.config.get_reuse_factor(node)
         params['reuse'] = int(reuse)
         params['transpose_a'] = 'true' if node.get_attr('transpose_a', False) else 'false'
         params['transpose_b'] = 'true' if node.get_attr('transpose_b', False) else 'false'
@@ -49,3 +50,8 @@ class MatMulFunctionTemplate(FunctionCallTemplate):
         params['input2'] = in2.name
         params['input2_t'] = in2.type.name
         return self.template.format(**params)
+
+
+def register_matmul_templates(backend):
+    backend.register_template(MatMulConfigTemplate)
+    backend.register_template(MatMulFunctionTemplate)

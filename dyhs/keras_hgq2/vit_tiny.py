@@ -309,6 +309,7 @@ def convert_to_hls(
     pipeline_ii: Optional[int] = None,
     part: Optional[str] = None,
     clock_period: Optional[int] = None,
+    bit_exact: bool = True,
 ):
     _ensure_local_hls4ml_repo()
     import hls4ml
@@ -330,7 +331,7 @@ def convert_to_hls(
         'backend': backend,
         'io_type': io_type,
         'hls_config': hls_config,
-        'bit_exact': True,
+        'bit_exact': bit_exact,
     }
     if part is not None:
         convert_kwargs['part'] = part

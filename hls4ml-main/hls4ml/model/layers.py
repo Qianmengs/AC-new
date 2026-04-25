@@ -1165,23 +1165,36 @@ class MatMul(Layer):
     ]
 
     def initialize(self):
-        in_a = self.get_input_variable(0)
-        in_b = self.get_input_variable(1)
+        in_a = self.get_input_variable(self.inputs[0])
+        in_b = self.get_input_variable(self.inputs[1])
+        transpose_a = bool(self.get_attr('transpose_a', False))
+        transpose_b = bool(self.get_attr('transpose_b', False))
 
-        if len(in_b.shape) == 1:
-            if in_a.shape[-1] != in_b.shape[0]:
-                raise ValueError(f'MatMul dimension mismatch: A is {in_a.shape}, B is {in_b.shape}')
-            out_shape = list(in_a.shape[:-1]) + [in_b.shape[0]]
-            m = int(np.prod(in_a.shape[:-1])) if len(in_a.shape) > 1 else 1
-            k = int(in_b.shape[0])
+        a_shape = list(in_a.shape)
+        b_shape = list(in_b.shape)
+        if transpose_a:
+            if len(a_shape) < 2:
+                raise ValueError(f'MatMul transpose_a requires rank >= 2, got {a_shape}')
+            a_shape[-1], a_shape[-2] = a_shape[-2], a_shape[-1]
+        if transpose_b:
+            if len(b_shape) < 2:
+                raise ValueError(f'MatMul transpose_b requires rank >= 2, got {b_shape}')
+            b_shape[-1], b_shape[-2] = b_shape[-2], b_shape[-1]
+
+        if len(b_shape) == 1:
+            if a_shape[-1] != b_shape[0]:
+                raise ValueError(f'MatMul dimension mismatch: A is {a_shape}, B is {b_shape}')
+            out_shape = list(a_shape[:-1]) or [1]
+            m = int(np.prod(a_shape[:-1])) if len(a_shape) > 1 else 1
+            k = int(b_shape[0])
             n = 1
         else:
-            if in_a.shape[-1] != in_b.shape[-2]:
-                raise ValueError(f'MatMul dimension mismatch: A is {in_a.shape}, B is {in_b.shape}')
-            out_shape = list(in_a.shape[:-1]) + [in_b.shape[-1]]
-            m = int(np.prod(in_a.shape[:-1])) if len(in_a.shape) > 1 else 1
-            k = int(in_a.shape[-1])
-            n = int(in_b.shape[-1])
+            if a_shape[-1] != b_shape[-2]:
+                raise ValueError(f'MatMul dimension mismatch: A is {a_shape}, B is {b_shape}')
+            out_shape = list(a_shape[:-1]) + [b_shape[-1]]
+            m = int(np.prod(a_shape[:-1])) if len(a_shape) > 1 else 1
+            k = int(a_shape[-1])
+            n = int(b_shape[-1])
 
         self.set_attr('m', m)
         self.set_attr('k', k)

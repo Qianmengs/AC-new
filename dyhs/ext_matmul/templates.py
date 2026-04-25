@@ -11,6 +11,8 @@ HMATMUL_CONFIG_TEMPLATE = """struct config{index} : nnet::matmul_config {{
     static const unsigned N = {n};
     static const unsigned K = {k};
     static const unsigned reuse_factor = {reuse};
+    static const bool transpose_a = {transpose_a};
+    static const bool transpose_b = {transpose_b};
     typedef {accum_t.name} accum_t;
 }};\n"""
 
@@ -34,6 +36,8 @@ class HMatMulConfigTemplate(LayerConfigTemplate):
         if reuse is None:
             reuse = node.model.config.get_reuse_factor(node)
         params['reuse'] = int(reuse)
+        params['transpose_a'] = 'true' if node.get_attr('transpose_a', False) else 'false'
+        params['transpose_b'] = 'true' if node.get_attr('transpose_b', False) else 'false'
         return self.template.format(**params)
 
 

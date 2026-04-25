@@ -22,10 +22,19 @@ class HMatMul(Layer):
         b = self.get_input_variable(self.inputs[1])
         if len(a.shape) != 2 or len(b.shape) != 2:
             raise ValueError('HMatMul currently supports 2D tensors only.')
-        if a.shape[1] != b.shape[0]:
-            raise ValueError(f'HMatMul dimension mismatch: {a.shape} x {b.shape}')
 
-        self.set_attr('m', int(a.shape[0]))
-        self.set_attr('k', int(a.shape[1]))
-        self.set_attr('n', int(b.shape[1]))
-        self.add_output_variable([int(a.shape[0]), int(b.shape[1])])
+        transpose_a = bool(self.get_attr('transpose_a', False))
+        transpose_b = bool(self.get_attr('transpose_b', False))
+
+        a_shape = [int(dim) for dim in a.shape]
+        b_shape = [int(dim) for dim in b.shape]
+        a_eff = [a_shape[1], a_shape[0]] if transpose_a else a_shape
+        b_eff = [b_shape[1], b_shape[0]] if transpose_b else b_shape
+
+        if a_eff[1] != b_eff[0]:
+            raise ValueError(f'HMatMul dimension mismatch: {a_eff} x {b_eff}')
+
+        self.set_attr('m', int(a_eff[0]))
+        self.set_attr('k', int(a_eff[1]))
+        self.set_attr('n', int(b_eff[1]))
+        self.add_output_variable([int(a_eff[0]), int(b_eff[1])])

@@ -1,11 +1,10 @@
 #ifndef NNET_MATMUL_H_
 #define NNET_MATMUL_H_
 
-
+#include "nnet_common.h"
 
 namespace nnet {
 
-// 基类 config
 struct matmul_config {
     static const unsigned M = 1;
     static const unsigned N = 1;
@@ -13,53 +12,51 @@ struct matmul_config {
     static const unsigned reuse_factor = 1;
     static const bool transpose_a = false;
     static const bool transpose_b = false;
+    typedef float accum_t;
 };
 
-// A(i,k) 访问（支持转置）
-template<class TA, typename CONFIG_T>
-TA getA(const TA A[CONFIG_T::M][CONFIG_T::K], int i, int k) {
-#pragma HLS INLINE
-    if (CONFIG_T::transpose_a) return A[k][i];
-    return A[i][k];
+template <class input1_T, typename CONFIG_T>
+input1_T get_input1(input1_T input1[CONFIG_T::M * CONFIG_T::K], unsigned row, unsigned col) {
+    #pragma HLS INLINE
+
+    if (CONFIG_T::transpose_a) {
+        return input1[col * CONFIG_T::M + row];
+    }
+
+    return input1[row * CONFIG_T::K + col];
 }
 
-// B(k,j) 访问（支持转置）
-template<class TB, typename CONFIG_T>
-TB getB(const TB B[CONFIG_T::K][CONFIG_T::N], int k, int j) {
-#pragma HLS INLINE
-    if (CONFIG_T::transpose_b) return B[j][k];
-    return B[k][j];
+template <class input2_T, typename CONFIG_T>
+input2_T get_input2(input2_T input2[CONFIG_T::K * CONFIG_T::N], unsigned row, unsigned col) {
+    #pragma HLS INLINE
+
+    if (CONFIG_T::transpose_b) {
+        return input2[col * CONFIG_T::K + row];
+    }
+
+    return input2[row * CONFIG_T::N + col];
 }
 
-// 二输入 MatMul
-template<class TA, class TB, class TC, typename CONFIG_T>
+template <class input1_T, class input2_T, class result_T, typename CONFIG_T>
 void matmul(
-    const TA A[CONFIG_T::M][CONFIG_T::K],
-    const TB B[CONFIG_T::K][CONFIG_T::N],
-    TC       C[CONFIG_T::M][CONFIG_T::N]
+    input1_T input1[CONFIG_T::M * CONFIG_T::K],
+    input2_T input2[CONFIG_T::K * CONFIG_T::N],
+    result_T output[CONFIG_T::M * CONFIG_T::N]
 ) {
-#pragma HLS INLINE off
+    RowLoop:
+    for (unsigned i = 0; i < CONFIG_T::M; i++) {
+        ColLoop:
+        for (unsigned j = 0; j < CONFIG_T::N; j++) {
+            #pragma HLS PIPELINE II=1
+            typename CONFIG_T::accum_t acc = 0;
 
-    const int RF = (CONFIG_T::reuse_factor < 1) ? 1 : CONFIG_T::reuse_factor;
-    const int K_CHUNK = (CONFIG_T::K + RF - 1) / RF;
-
-    for (int i = 0; i < (int)CONFIG_T::M; i++) {
-        for (int j = 0; j < (int)CONFIG_T::N; j++) {
-#pragma HLS PIPELINE II=1
-            // 累加器建议更宽：工程上应由 config 控制，这里给出安全基线
-            ap_fixed<32, 12> acc = 0;
-
-            for (int r = 0; r < RF; r++) {
-                for (int kk = 0; kk < K_CHUNK; kk++) {
-#pragma HLS UNROLL factor=1
-                    int k = r * K_CHUNK + kk;
-                    if (k < (int)CONFIG_T::K) {
-                        acc += (ap_fixed<32, 12>)getA<TA, CONFIG_T>(A, i, k) *
-                               (ap_fixed<32, 12>)getB<TB, CONFIG_T>(B, k, j);
-                    }
-                }
+            ProductLoop:
+            for (unsigned k = 0; k < CONFIG_T::K; k++) {
+                acc += static_cast<typename CONFIG_T::accum_t>(get_input1<input1_T, CONFIG_T>(input1, i, k)) *
+                       static_cast<typename CONFIG_T::accum_t>(get_input2<input2_T, CONFIG_T>(input2, k, j));
             }
-            C[i][j] = (TC)acc;
+
+            output[i * CONFIG_T::N + j] = static_cast<result_T>(acc);
         }
     }
 }

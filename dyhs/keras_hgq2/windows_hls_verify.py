@@ -306,7 +306,6 @@ def main():
     if not any((args.write, args.compile_lib, args.predict, args.build_hls)):
         args.write = True
         args.compile_lib = True
-        args.predict = True
 
     if args.profile == 'zcu102':
         cfg = zcu102_recommended_config()
